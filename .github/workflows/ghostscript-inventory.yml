@@ -83,6 +83,7 @@ jobs:
           sparse-checkout: |
             cjet
             min12xxw
+            m2300w
           persist-credentials: false
 
       - name: Fetch Foomatic data from the Rockcraft 20240504 release
@@ -109,6 +110,13 @@ jobs:
         timeout-minutes: 12
         shell: bash
         run: bash scripts/pagepro-trial.sh "$PWD/trial-sources/legacy" "$PWD/trial-sources/foomatic"
+
+      - name: Test the preserved magicolor drivers
+        timeout-minutes: 15
+        shell: bash
+        run: |
+          sudo apt-get install -y --no-install-recommends ghostscript cups-filters
+          bash scripts/magicolor-trial.sh "$PWD/trial-sources/legacy"
 
       - name: Show findings
         if: always()

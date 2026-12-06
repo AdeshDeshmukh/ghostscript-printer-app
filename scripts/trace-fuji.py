@@ -120,16 +120,19 @@ def check_fuji_output(log):
 def main():
     parser = argparse.ArgumentParser()
     models = parser.add_mutually_exclusive_group()
+    models.add_argument("--magicolor-driver", help="Advertised magicolor driver ID")
     models.add_argument("--pagepro-driver", help="Advertised PagePro 1350W driver ID")
     models.add_argument("--canon-driver", help="Advertised LBP-8A1 driver ID to exercise")
     args = parser.parse_args()
-    if args.pagepro_driver:
+    if args.magicolor_driver:
+        queue, marker = "magicolor", "MAGICOLOR"
+    elif args.pagepro_driver:
         queue, marker = "pagepro", "PAGEPRO1350W"
     elif args.canon_driver:
         queue, marker = "canon", "CANON8A1"
     else:
         queue, marker = "fuji", "CM305TRACE"
-    driver = args.pagepro_driver or args.canon_driver or DRIVER
+    driver = args.magicolor_driver or args.pagepro_driver or args.canon_driver or DRIVER
     out = Path(f"/tmp/{queue}-trace")
     out.mkdir()
     os.chdir(out)
@@ -147,6 +150,8 @@ def main():
             raise ValueError("PPD rules differ from the Fedora baseline. Review ppd.txt")
 
     page = f"%!PS\n/Helvetica findfont 20 scalefont setfont 72 700 moveto ({marker}) show showpage\n"
+    if args.magicolor_driver:
+        page = page.replace("showpage", "1 0 0 setrgbcolor 72 600 96 48 rectfill showpage")
     run(
         "gs",
         "-q",
