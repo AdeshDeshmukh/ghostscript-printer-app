@@ -1,0 +1,35 @@
+--- a/rockcraft.yaml
++++ b/rockcraft.yaml
+@@ -561,6 +561,24 @@
+       - python3.10
+     stage-packages:
+       - python3.10
++    stage:
++      - -usr/bin/pydoc3.10
++      - -usr/lib/python3.10/base64.py
++      - -usr/lib/python3.10/cProfile.py
++      - -usr/lib/python3.10/cgi.py
++      - -usr/lib/python3.10/encodings/rot_13.py
++      - -usr/lib/python3.10/pdb.py
++      - -usr/lib/python3.10/platform.py
++      - -usr/lib/python3.10/profile.py
++      - -usr/lib/python3.10/quopri.py
++      - -usr/lib/python3.10/sitecustomize.py
++      - -usr/lib/python3.10/smtpd.py
++      - -usr/lib/python3.10/smtplib.py
++      - -usr/lib/python3.10/tabnanny.py
++      - -usr/lib/python3.10/test/regrtest.py
++      - -usr/lib/python3.10/timeit.py
++      - -usr/lib/python3.10/uu.py
++      - -usr/lib/python3.10/webbrowser.py
+     override-prime: ""
+ 
+   foomatic-db:
+@@ -634,6 +652,7 @@
+     stage:
+       - usr/bin
+       - usr/share/ppd
++      - -usr/bin/pydoc3.10
+     prime:
+       - usr/bin/xz
+       - -usr/bin/pdb3

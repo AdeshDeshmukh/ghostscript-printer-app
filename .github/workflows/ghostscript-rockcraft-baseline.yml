@@ -1,0 +1,82 @@
+name: Ghostscript Rockcraft comparison (fork only)
+
+on:
+  push:
+    branches: [test/ghostscript-rockcraft-baseline]
+
+permissions:
+  contents: read
+
+jobs:
+  build-rock:
+    if: github.repository == 'AdeshDeshmukh/ghostscript-printer-app'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    env:
+      BASE: 3aba8a9bc2633ea17aba9413a8b7d0fd9a4a67cd
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Prepare pinned source and apply the staging workaround
+        shell: bash
+        run: |
+          [ "$(dpkg --print-architecture)" = amd64 ]
+          git merge-base --is-ancestor "$BASE" HEAD
+          mkdir rockcraft-source rockcraft-evidence
+          git archive "$BASE" | tar -xf - -C rockcraft-source
+          cp rockcraft-source/rockcraft.yaml rockcraft-evidence/rockcraft.original.yaml
+          cmp rockcraft.yaml rockcraft-evidence/rockcraft.original.yaml
+          cp diagnostics/rockcraft-python-staging.patch rockcraft-evidence/
+          patch --batch --fuzz=0 -d rockcraft-source -p1 < diagnostics/rockcraft-python-staging.patch
+          cp rockcraft-source/rockcraft.yaml rockcraft-evidence/rockcraft.effective.yaml
+          printf 'source=%s\nworkflow=%s\narchitecture=amd64\nvariant=python-staging-workaround\n' \
+            "$BASE" "$GITHUB_SHA" > rockcraft-evidence/revisions.txt
+          (cd rockcraft-evidence && sha256sum ./*.yaml ./*.patch > inputs.sha256)
+
+      - name: Pack the comparison image
+        uses: canonical/craft-actions/rockcraft/pack@9e2ba9fdd67696644e83f6c1187ea9cd4792fd7d
+        id: pack
+        with:
+          path: rockcraft-source
+          channel: latest/stable
+          verbosity: verbose
+
+      - name: Verify the archive and record the tool revisions
+        shell: bash
+        env:
+          ROCKCRAFT_REVISION: ${{ steps.pack.outputs.rockcraft-revision }}
+          LXD_REVISION: ${{ steps.pack.outputs.lxd-revision }}
+        run: |
+          shopt -s nullglob
+          rocks=(rockcraft-source/*_amd64.rock)
+          if [[ ${#rocks[@]} -ne 1 ]]; then
+            echo "Expected one amd64 .rock file, found ${#rocks[@]}" >&2
+            exit 1
+          fi
+          tar -tf "${rocks[0]}" > rockcraft-evidence/archive-files.txt
+          sha256sum "${rocks[0]}" > rockcraft-evidence/rock.sha256
+          printf 'rockcraft_revision=%s\nlxd_revision=%s\n' \
+            "$ROCKCRAFT_REVISION" "$LXD_REVISION" >> rockcraft-evidence/revisions.txt
+
+      - name: Upload the Rockcraft archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ghostscript-rock-amd64-python-staging-workaround
+          path: rockcraft-source/*_amd64.rock
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+
+      - name: Upload recipe and build evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ghostscript-rock-build-evidence
+          path: |
+            rockcraft-evidence/
+            ~/.local/state/rockcraft/log/*.log
+          if-no-files-found: warn
+          retention-days: 14
