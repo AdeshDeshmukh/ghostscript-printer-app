@@ -74,13 +74,15 @@ jobs:
           docker cp "$name:/tmp/fuji-trace" inventory/fuji
           exit "$status"
 
-      - name: Fetch preserved cjet source
+      - name: Fetch preserved trial drivers
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: OpenPrinting/legacy-drivers
           ref: 4ed21ceaa43710e8084f256f406809cca705b7e2
           path: trial-sources/legacy
-          sparse-checkout: cjet
+          sparse-checkout: |
+            cjet
+            min12xxw
           persist-credentials: false
 
       - name: Fetch Foomatic data from the Rockcraft 20240504 release
@@ -102,6 +104,11 @@ jobs:
           sudo apt-get -q update
           sudo apt-get install -y --no-install-recommends foomatic-db-engine
           bash scripts/cjet-trial.sh "$PWD/trial-sources/legacy" "$PWD/trial-sources/foomatic"
+
+      - name: Test the preserved min12xxw converter through the PagePro 1350W queue
+        timeout-minutes: 12
+        shell: bash
+        run: bash scripts/pagepro-trial.sh "$PWD/trial-sources/legacy" "$PWD/trial-sources/foomatic"
 
       - name: Show findings
         if: always()

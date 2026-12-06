@@ -119,16 +119,24 @@ def check_fuji_output(log):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--canon-driver", help="Advertised LBP-8A1 driver ID to exercise")
+    models = parser.add_mutually_exclusive_group()
+    models.add_argument("--pagepro-driver", help="Advertised PagePro 1350W driver ID")
+    models.add_argument("--canon-driver", help="Advertised LBP-8A1 driver ID to exercise")
     args = parser.parse_args()
-    canon = args.canon_driver is not None
-    out = Path("/tmp/canon-trace" if canon else "/tmp/fuji-trace")
+    if args.pagepro_driver:
+        queue, marker = "pagepro", "PAGEPRO1350W"
+    elif args.canon_driver:
+        queue, marker = "canon", "CANON8A1"
+    else:
+        queue, marker = "fuji", "CM305TRACE"
+    driver = args.pagepro_driver or args.canon_driver or DRIVER
+    out = Path(f"/tmp/{queue}-trace")
     out.mkdir()
     os.chdir(out)
     if os.geteuid() != 1001:
         raise RuntimeError("Expected the image's default application user")
-    if canon:
-        print(f"Testing Canon LBP-8A1 queue with advertised ID {args.canon_driver}")
+    if queue != "fuji":
+        print(f"Testing {queue} queue with advertised ID {driver}")
     else:
         data = PPD.read_bytes()
         digest = hashlib.sha256(data).hexdigest()
@@ -138,7 +146,6 @@ def main():
         if [rule.split() for rule in rules] != [[b"application/vnd.cups-pdf", b"0", b"-"]]:
             raise ValueError("PPD rules differ from the Fedora baseline. Review ppd.txt")
 
-    marker = "CANON8A1" if canon else "CM305TRACE"
     page = f"%!PS\n/Helvetica findfont 20 scalefont setfont 72 700 moveto ({marker}) show showpage\n"
     run(
         "gs",
@@ -172,10 +179,7 @@ def main():
             stderr=subprocess.STDOUT,
         )
         try:
-            job_log = print_job(
-                server, listener.getsockname()[1], "canon" if canon else "fuji",
-                args.canon_driver or DRIVER,
-            )
+            job_log = print_job(server, listener.getsockname()[1], queue, driver)
         finally:
             server.terminate()
             try:
@@ -183,10 +187,9 @@ def main():
             except subprocess.TimeoutExpired:
                 server.kill()
                 server.wait()
-    if canon:
+    if queue != "fuji":
         payload = Path("job.prn").read_bytes()
-        print(f"Driver {args.canon_driver}: {len(payload)} bytes to loopback, SHA-256 {hashlib.sha256(payload).hexdigest()}")
-        print("Review server.log for the selected filter chain before attributing output to cjet.")
+        print(f"Driver {driver}: {len(payload)} bytes to loopback, SHA-256 {hashlib.sha256(payload).hexdigest()}")
     else:
         check_fuji_output(job_log)
 
