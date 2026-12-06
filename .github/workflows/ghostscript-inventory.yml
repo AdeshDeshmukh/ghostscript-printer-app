@@ -74,6 +74,35 @@ jobs:
           docker cp "$name:/tmp/fuji-trace" inventory/fuji
           exit "$status"
 
+      - name: Fetch preserved cjet source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: OpenPrinting/legacy-drivers
+          ref: 4ed21ceaa43710e8084f256f406809cca705b7e2
+          path: trial-sources/legacy
+          sparse-checkout: cjet
+          persist-credentials: false
+
+      - name: Fetch Foomatic data from the Rockcraft 20240504 release
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: OpenPrinting/foomatic-db
+          ref: eaad4c0d2406d4cd38a6d15e5dc93d1bc8358c30
+          path: trial-sources/foomatic
+          sparse-checkout: |
+            db/source/printer
+            db/source/driver
+            db/source/opt
+          persist-credentials: false
+
+      - name: Test the legacy cjet converter through the Canon queue
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          sudo apt-get -q update
+          sudo apt-get install -y --no-install-recommends foomatic-db-engine
+          bash scripts/cjet-trial.sh "$PWD/trial-sources/legacy" "$PWD/trial-sources/foomatic"
+
       - name: Show findings
         if: always()
         run: |
