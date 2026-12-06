@@ -1,0 +1,10 @@
+--- a/rockcraft.yaml
++++ b/rockcraft.yaml
+@@ -802,7 +802,6 @@
+       - python3-dev
+     stage-packages:
+       - libsnmp40
+-      - python3-dev
+       - libavahi-client-dev
+     organize:
+       ghostscript-printer-app/current/etc/hp/hplip.conf: etc/hp/hplip.conf
