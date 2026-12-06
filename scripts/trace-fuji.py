@@ -61,7 +61,8 @@ def print_job(server, port):
         "-m",
         DRIVER,
         "-v",
-        f"cups:socket://127.0.0.1:{port}?waiteof=false",
+        # CUPS requires a resource path before query options on an explicit port.
+        f"cups:socket://127.0.0.1:{port}/?waiteof=false",
     )
     run(
         APP,
@@ -74,6 +75,9 @@ def print_job(server, port):
     )
     for _ in range(120):
         log = Path("server.log").read_text(errors="replace")
+        rejection = re.search(r"cfFilterExternal \(socket\): Bad device-uri[^\n]*", log)
+        if rejection:
+            raise RuntimeError(rejection.group(0))
         if re.search(r"(Aborted|Canceled), job-impressions-completed=", log):
             raise RuntimeError("Print job failed. Inspect server.log")
         if "Completed, job-impressions-completed=" in log and Path("job.prn").exists():
