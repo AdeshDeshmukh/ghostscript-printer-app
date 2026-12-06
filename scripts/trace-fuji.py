@@ -1,5 +1,6 @@
-"""Submit one PDF through the CM305 df queue to a loopback-only printer."""
+"""Capture a one-page job on loopback. The default checks the CM305 df PDF route."""
 
+import argparse
 import hashlib
 import http.client
 import os
@@ -14,7 +15,6 @@ APP = "ghostscript-printer-app"
 DRIVER = "fuji-xerox--docuprint-cm-305-df--pdf-en"
 URL = "ipp://localhost:8000/ipp"
 PPD = Path("/usr/share/ppd/cupsfilters/Fuji_Xerox-DocuPrint_CM305_df-PDF.ppd")
-OUT = Path("/tmp/fuji-trace")
 
 
 def run(*args, data=None):
@@ -34,7 +34,7 @@ def receive(listener):
             return
 
 
-def print_job(server, port):
+def print_job(server, port, queue, driver):
     for _ in range(60):
         if server.poll() is not None:
             raise RuntimeError("Printer application exited during startup")
@@ -57,9 +57,9 @@ def print_job(server, port):
         "-u",
         URL + "/system",
         "-d",
-        "fuji",
+        queue,
         "-m",
-        DRIVER,
+        driver,
         "-v",
         # CUPS requires a resource path before query options on an explicit port.
         f"cups:socket://127.0.0.1:{port}/?waiteof=false",
@@ -68,10 +68,10 @@ def print_job(server, port):
         APP,
         "submit",
         "-u",
-        URL + "/print/fuji",
+        URL + "/print/" + queue,
         "-o",
         "document-format=application/pdf",
-        str(OUT / "input.pdf"),
+        str(Path("input.pdf").resolve()),
     )
     for _ in range(120):
         log = Path("server.log").read_text(errors="replace")
@@ -81,19 +81,20 @@ def print_job(server, port):
         if re.search(r"(Aborted|Canceled), job-impressions-completed=", log):
             raise RuntimeError("Print job failed. Inspect server.log")
         if "Completed, job-impressions-completed=" in log and Path("job.prn").exists():
-            if not any(
-                "Using PPD " in line and PPD.name in line for line in log.splitlines()
-            ):
-                raise RuntimeError("Cannot confirm the selected PPD from server.log")
-            routes = re.findall(r"Converting input file to format: (\S+)", log)
-            if routes != ["application/vnd.cups-pdf"]:
-                raise RuntimeError(f"Unexpected or unobserved PDF route: {routes}")
-            return
+            return log
         time.sleep(1)
     raise TimeoutError("No completed job with captured output. Inspect server.log")
 
 
-def check_output():
+def check_fuji_output(log):
+    if not any(
+        "Using PPD " in line and PPD.name in line for line in log.splitlines()
+    ):
+        raise RuntimeError("Cannot confirm the selected PPD from server.log")
+    routes = re.findall(r"Converting input file to format: (\S+)", log)
+    if routes != ["application/vnd.cups-pdf"]:
+        raise RuntimeError(f"Unexpected or unobserved PDF route: {routes}")
+
     # The PPD can wrap the PDF in printer job language (PJL).
     raw = Path("job.prn").read_bytes()
     start, end = raw.find(b"%PDF-"), raw.rfind(b"%%EOF")
@@ -117,18 +118,28 @@ def check_output():
 
 
 def main():
-    OUT.mkdir()
-    os.chdir(OUT)
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--canon-driver", help="Advertised LBP-8A1 driver ID to exercise")
+    args = parser.parse_args()
+    canon = args.canon_driver is not None
+    out = Path("/tmp/canon-trace" if canon else "/tmp/fuji-trace")
+    out.mkdir()
+    os.chdir(out)
     if os.geteuid() != 1001:
         raise RuntimeError("Expected the image's default application user")
-    data = PPD.read_bytes()
-    digest = hashlib.sha256(data).hexdigest()
-    rules = re.findall(rb'^\*cupsFilter2?:\s*"([^"]+)"', data, re.I | re.M)
-    Path("ppd.txt").write_text(f"{PPD}\nSHA-256 {digest}\nFilter rules {rules!r}\n")
-    print(Path("ppd.txt").read_text())
-    if [rule.split() for rule in rules] != [[b"application/vnd.cups-pdf", b"0", b"-"]]:
-        raise ValueError("PPD rules differ from the Fedora baseline. Review ppd.txt")
+    if canon:
+        print(f"Testing Canon LBP-8A1 queue with advertised ID {args.canon_driver}")
+    else:
+        data = PPD.read_bytes()
+        digest = hashlib.sha256(data).hexdigest()
+        rules = re.findall(rb'^\*cupsFilter2?:\s*"([^"]+)"', data, re.I | re.M)
+        Path("ppd.txt").write_text(f"{PPD}\nSHA-256 {digest}\nFilter rules {rules!r}\n")
+        print(Path("ppd.txt").read_text())
+        if [rule.split() for rule in rules] != [[b"application/vnd.cups-pdf", b"0", b"-"]]:
+            raise ValueError("PPD rules differ from the Fedora baseline. Review ppd.txt")
 
+    marker = "CANON8A1" if canon else "CM305TRACE"
+    page = f"%!PS\n/Helvetica findfont 20 scalefont setfont 72 700 moveto ({marker}) show showpage\n"
     run(
         "gs",
         "-q",
@@ -138,7 +149,7 @@ def main():
         "-sDEVICE=pdfwrite",
         "-sOutputFile=input.pdf",
         "-",
-        data=b"%!PS\n/Helvetica findfont 20 scalefont setfont 72 700 moveto (CM305TRACE) show showpage\n",
+        data=page.encode("ascii"),
     )
     with (
         socket.create_server(("127.0.0.1", 0)) as listener,
@@ -161,7 +172,10 @@ def main():
             stderr=subprocess.STDOUT,
         )
         try:
-            print_job(server, listener.getsockname()[1])
+            job_log = print_job(
+                server, listener.getsockname()[1], "canon" if canon else "fuji",
+                args.canon_driver or DRIVER,
+            )
         finally:
             server.terminate()
             try:
@@ -169,7 +183,12 @@ def main():
             except subprocess.TimeoutExpired:
                 server.kill()
                 server.wait()
-    check_output()
+    if canon:
+        payload = Path("job.prn").read_bytes()
+        print(f"Driver {args.canon_driver}: {len(payload)} bytes to loopback, SHA-256 {hashlib.sha256(payload).hexdigest()}")
+        print("Review server.log for the selected filter chain before attributing output to cjet.")
+    else:
+        check_fuji_output(job_log)
 
 
 if __name__ == "__main__":

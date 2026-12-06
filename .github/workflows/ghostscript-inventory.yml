@@ -39,6 +39,28 @@ jobs:
       - name: Collect runtime evidence as the image user
         run: python3 scripts/ghostscript-inventory.py "$(cat inventory/image-id)" inventory
 
+      - name: Check Canon LBP-8A1 registration and exercise available routes
+        shell: bash
+        run: |
+          mkdir -p inventory/cjet
+          python3 scripts/cjet-baseline.py inventory inventory/cjet | tee inventory/cjet/summary.md
+          cat inventory/cjet/summary.md >> "$GITHUB_STEP_SUMMARY"
+          image=$(cat inventory/image-id)
+          name="canon-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
+          route=0
+          while IFS= read -r driver; do
+            echo "Checking registered driver $driver"
+            route=$((route + 1))
+            status=0
+            docker run --name "$name" --network none -i -e LC_ALL=C \
+              --entrypoint python3 "$image" -u - --canon-driver "$driver" \
+              < scripts/trace-fuji.py 2>&1 | tee "inventory/cjet/route-$route.log" || status=$?
+            docker cp "$name:/tmp/canon-trace" "inventory/cjet/route-$route"
+            docker rm "$name"
+            if (( status != 0 )); then exit "$status"; fi
+          done < inventory/cjet/driver-ids.txt
+
       - name: Trace the Fuji Xerox CM305 df PDF job on loopback
         timeout-minutes: 6
         shell: bash
