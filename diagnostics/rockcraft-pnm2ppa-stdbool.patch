@@ -1,0 +1,15 @@
+--- a/rockcraft.yaml
++++ b/rockcraft.yaml
+@@ -919,6 +919,12 @@
+       - --sysconfdir=/etc
+     override-build: |
+       set -eux
++      # The pinned Debian source uses C23 bool keywords. Ubuntu 22.04
++      # also needs their pre-C23 definitions from stdbool.h.
++      grep -Fxq '#define BOOLEAN bool' global.h
++      if ! grep -Fxq '#include <stdbool.h>' global.h; then
++        perl -pi -e 's/^#define BOOLEAN bool$/#include <stdbool.h>\n#define BOOLEAN bool/' global.h
++      fi
+       # "Unlock" config file
+       perl -p -i -e 's/^\s*version\s+0\s+/version 710 /' pnm2ppa.conf
+       # Set config file path (we copy the config file to an editable place

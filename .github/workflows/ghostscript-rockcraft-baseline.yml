@@ -20,7 +20,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Prepare pinned source and apply the staging workaround
+      - name: Prepare pinned source and apply the diagnostic patches
         shell: bash
         run: |
           [ "$(dpkg --print-architecture)" = amd64 ]
@@ -29,10 +29,12 @@ jobs:
           git archive "$BASE" | tar -xf - -C rockcraft-source
           cp rockcraft-source/rockcraft.yaml rockcraft-evidence/rockcraft.original.yaml
           cmp rockcraft.yaml rockcraft-evidence/rockcraft.original.yaml
-          cp diagnostics/rockcraft-python-staging.patch rockcraft-evidence/
-          patch --batch --fuzz=0 -d rockcraft-source -p1 < diagnostics/rockcraft-python-staging.patch
+          for recipe_patch in diagnostics/rockcraft-python-staging.patch diagnostics/rockcraft-pnm2ppa-stdbool.patch; do
+            cp "$recipe_patch" rockcraft-evidence/
+            patch --batch --fuzz=0 -d rockcraft-source -p1 < "$recipe_patch"
+          done
           cp rockcraft-source/rockcraft.yaml rockcraft-evidence/rockcraft.effective.yaml
-          printf 'source=%s\nworkflow=%s\narchitecture=amd64\nvariant=python-staging-workaround\n' \
+          printf 'source=%s\nworkflow=%s\narchitecture=amd64\nvariant=python-staging-and-pnm2ppa-header\n' \
             "$BASE" "$GITHUB_SHA" > rockcraft-evidence/revisions.txt
           (cd rockcraft-evidence && sha256sum ./*.yaml ./*.patch > inputs.sha256)
 
@@ -64,7 +66,7 @@ jobs:
       - name: Upload the Rockcraft archive
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: ghostscript-rock-amd64-python-staging-workaround
+          name: ghostscript-rock-amd64-python-staging-and-pnm2ppa-header
           path: rockcraft-source/*_amd64.rock
           if-no-files-found: error
           retention-days: 14
