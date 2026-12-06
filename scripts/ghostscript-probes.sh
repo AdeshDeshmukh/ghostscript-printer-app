@@ -41,7 +41,7 @@ probe pnm2ppa pnm2ppa calibrate_ppa
 probe c2esp c2esp c2espC
 probe dymo-cups-drivers raster2dymolw raster2dymolm
 probe foo2zjs foo2zjs foo2zjs-wrapper
-probe fxlinuxprint pdftopdffx
+probe fxlinuxprint pdftopdffx pdftopjlfx pstopdffx
 probe m2300w m2300w m2300w-wrapper m2400w-wrapper
 probe printer-driver-oki okijobaccounting rastertookidotmatrix rastertookimonochrome
 probe pxljr ijs_pxljr

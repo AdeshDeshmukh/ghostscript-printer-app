@@ -39,6 +39,19 @@ jobs:
       - name: Collect runtime evidence as the image user
         run: python3 scripts/ghostscript-inventory.py "$(cat inventory/image-id)" inventory
 
+      - name: Trace the Fuji Xerox CM305 df PDF job on loopback
+        timeout-minutes: 6
+        shell: bash
+        run: |
+          name="fuji-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          trap 'docker rm -f "$name" >/dev/null' EXIT
+          status=0
+          docker run --name "$name" --network none -i -e LC_ALL=C \
+            --entrypoint python3 "$(cat inventory/image-id)" -u - \
+            < scripts/trace-fuji.py 2>&1 | tee inventory/fuji.log || status=$?
+          docker cp "$name:/tmp/fuji-trace" inventory/fuji
+          exit "$status"
+
       - name: Show findings
         if: always()
         run: |
