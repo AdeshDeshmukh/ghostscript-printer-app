@@ -18,7 +18,9 @@ model_ids() {
         split(tolower($1), part, "--")
         gsub(/[-_]/, "", part[1])
         gsub(/[-_]/, "", part[2])
-        if (part[1] ~ /^(konicaminolta|minolta)$/ && part[2] == "pagepro1350w") print $1
+        # The KONICA MINOLTA PPD uses PP1350W in its IEEE 1284 model field.
+        if ((part[1] ~ /^(konicaminolta|minolta)$/ && part[2] == "pagepro1350w") ||
+            (part[1] == "konicaminolta" && part[2] == "pp1350w")) print $1
     }' "$1" | sort -u
 }
 model_ids inventory/drivers.txt > "$out/baseline-ids.txt"
