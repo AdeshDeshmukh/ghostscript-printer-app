@@ -25,11 +25,13 @@
      override-prime: ""
  
    foomatic-db:
-@@ -634,6 +652,7 @@
+@@ -634,6 +652,9 @@
      stage:
        - usr/bin
        - usr/share/ppd
 +      - -usr/bin/pydoc3.10
++      - -usr/bin/py3clean
++      - -usr/bin/py3compile
      prime:
        - usr/bin/xz
        - -usr/bin/pdb3
