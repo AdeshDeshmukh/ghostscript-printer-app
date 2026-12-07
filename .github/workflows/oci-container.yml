@@ -2,40 +2,71 @@ name: OCI Container Build and Smoke Test
 
 on:
   push:
-    branches:
-      - feature/cloud-native-oci
-      - master
-  pull_request:
-    branches:
-      - master
-  workflow_dispatch:
+    branches: [test/shared-oci-workflow]
+
+permissions:
+  contents: read
 
 jobs:
   build-and-test:
     name: Build OCI Image & Smoke Test
+    if: github.repository == 'AdeshDeshmukh/ghostscript-printer-app'
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Build OCI Container Image
-        uses: docker/build-push-action@v5
         with:
-          context: .
-          file: ./Containerfile
-          tags: ghostscript-printer-app:test
-          load: true
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          fetch-depth: 0
+          persist-credentials: false
 
-      - name: Smoke Test OCI Container
+      - name: Prepare the baseline app source
+        id: source
+        shell: bash
+        env:
+          BASELINE: 3aba8a9bc2633ea17aba9413a8b7d0fd9a4a67cd
         run: |
-          docker run -d --name gs-test -p 8000:8000 ghostscript-printer-app:test
-          sleep 5
-          docker logs gs-test
-          curl -f -s -I http://localhost:8000/ || exit 1
-          docker stop gs-test
+          source_dir=$(mktemp -d "$RUNNER_TEMP/oci-source.XXXXXX")
+          git merge-base --is-ancestor "$BASELINE" HEAD
+          git archive "$BASELINE" | tar -xf - -C "$source_dir"
+          printf 'source=%s\n' "$BASELINE"
+          printf 'path=%s\n' "$source_dir" >> "$GITHUB_OUTPUT"
+
+      - name: Build and check startup
+        id: oci
+        uses: AdeshDeshmukh/pappl-retrofit/.github/actions/oci-build-smoke@026106c677b94c83829c75dd7b4b93e1318c882d
+        with:
+          context: ${{ steps.source.outputs.path }}
+          image-tag: ghostscript-printer-app:test
+          hostname: gs-smoke
+
+      - name: Trace the Fuji Xerox CM305 df PDF job on loopback
+        timeout-minutes: 6
+        shell: bash
+        env:
+          IMAGE_ID: ${{ steps.oci.outputs.image-id }}
+        run: |
+          trace_dir="$RUNNER_TEMP/fuji-trace"
+          mkdir -p "$trace_dir"
+          name="fuji-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
+          status=0
+          docker run --name "$name" --network none -i -e LC_ALL=C \
+            --entrypoint python3 "$IMAGE_ID" -u - \
+            < scripts/trace-fuji.py 2>&1 | tee "$trace_dir/trace.log" || status=$?
+          if ! docker cp "$name:/tmp/fuji-trace/." "$trace_dir/"; then
+            printf 'Could not copy CM305 df trace output\n' >&2
+            if (( status == 0 )); then
+              status=1
+            fi
+          fi
+          exit "$status"
+
+      - name: Upload CM305 df trace
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: cm305-df-trace
+          path: ${{ runner.temp }}/fuji-trace/
+          if-no-files-found: ignore
+          retention-days: 14
