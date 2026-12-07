@@ -1,0 +1,86 @@
+name: Validate Ghostscript upstream OCI action
+
+on:
+  push:
+    branches: [test/ghostscript-upstream-oci]
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    if: github.repository == 'AdeshDeshmukh/ghostscript-printer-app'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Select the caller commit beneath the fork-only validation workflow
+        shell: bash
+        run: |
+          if git cat-file -e HEAD^:.github/workflows/validate-upstream-oci.yml 2>/dev/null; then
+            echo "The validation commit must sit directly on the clean caller candidate." >&2
+            exit 1
+          fi
+          git diff --exit-code HEAD^ HEAD -- . ':(exclude).github/workflows/validate-upstream-oci.yml'
+          git switch --detach HEAD^
+          git rev-parse HEAD
+
+      - name: Build and smoke-test the Ghostscript image
+        id: oci
+        uses: OpenPrinting/pappl-retrofit/.github/actions/oci-build-smoke@b1e4a4e72a52506ba94b42a09f157d2596f5b328
+        with:
+          image-tag: ghostscript-printer-app:test
+          hostname: gs-smoke
+
+      - name: Check out the previously tested CM305 df trace
+        uses: actions/checkout@v4
+        with:
+          ref: e84021f3e3640d459273e9c59c53422457ce6895
+          path: pilot
+          sparse-checkout: scripts/trace-fuji.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Trace the Fuji Xerox CM305 df PDF job on loopback
+        timeout-minutes: 6
+        shell: bash
+        env:
+          IMAGE_ID: ${{ steps.oci.outputs.image-id }}
+        run: |
+          trace_dir="$RUNNER_TEMP/fuji-trace"
+          mkdir -p "$trace_dir"
+          name="fuji-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
+          status=0
+          docker run --name "$name" --network none -i -e LC_ALL=C \
+            --entrypoint python3 "$IMAGE_ID" -u - \
+            < pilot/scripts/trace-fuji.py 2>&1 | tee "$trace_dir/trace.log" || status=$?
+          if ! docker cp "$name:/tmp/fuji-trace/." "$trace_dir/"; then
+            printf 'Could not copy CM305 df trace output\n' >&2
+            if (( status == 0 )); then
+              status=1
+            fi
+          fi
+          exit "$status"
+
+      - name: Verify the captured PDF has one page
+        shell: bash
+        run: |
+          if ! command -v pdfinfo >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y poppler-utils
+          fi
+          LC_ALL=C pdfinfo "$RUNNER_TEMP/fuji-trace/output.pdf" | tee "$RUNNER_TEMP/fuji-trace/pdfinfo.txt"
+          grep -Eq '^Pages:[[:space:]]+1[[:space:]]*$' "$RUNNER_TEMP/fuji-trace/pdfinfo.txt"
+
+      - name: Upload CM305 df trace
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: cm305-df-trace
+          path: ${{ runner.temp }}/fuji-trace/
+          if-no-files-found: ignore
+          retention-days: 14
