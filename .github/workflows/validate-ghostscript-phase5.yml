@@ -1,0 +1,147 @@
+name: Ghostscript fork deployment checks
+
+on:
+  push:
+    branches: [test/ghostscript-phase5-ci]
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    if: github.repository == 'AdeshDeshmukh/ghostscript-printer-app' && github.ref == 'refs/heads/test/ghostscript-phase5-ci'
+    name: Ghostscript / ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+            machine: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+            machine: aarch64
+    defaults:
+      run:
+        shell: bash
+    env:
+      CANDIDATE: 73e70f81829c208fd5c6ca915488e0fe85721b5f
+      TAG: ghostscript-printer-app:phase5
+      ARCH: ${{ matrix.arch }}
+      MACHINE: ${{ matrix.machine }}
+
+    steps:
+      - name: Check out the exact packaging revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.CANDIDATE }}
+          path: source
+          persist-credentials: false
+
+      - name: Verify source, packaging and native runner
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/gs-results"
+          test "$(uname -sm)" = "Linux $MACHINE"
+          cd source
+          git rev-parse HEAD | tee "$RUNNER_TEMP/gs-results/revision.txt"
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          test -z "$(git status --porcelain)"
+          sha256sum -c - <<'CHECKSUMS'
+          1ece7a73136e2985093a3133f555cfd5d2dcf6b9473c7b93f33b3744a8368cfc  packaging/quadlet/ghostscript-printer-app.container
+          8d567216c02b6fdc27dcff7ed78dcefe554274e961fce3bb046dfa21e55ed1d9  Containerfile
+          b980232d51754c6858132af7f0bb42f5b19842c09b2ba0230858de757f128f4a  packaging/apparmor/docker-ghostscript-printer-app
+          e33096d4932dd1434e9519186bca88d41e54c80e0f3e5e658f3070dc97dc3e7c  README.md
+          e385dca95c45a046801784ba9d57b5146de97d97d71d47008627208aed8346af  packaging/selinux/ghostscript_printer_app.cil
+          CHECKSUMS
+
+      - name: Build the candidate and check two separate HTTP connections
+        id: smoke
+        uses: OpenPrinting/pappl-retrofit/.github/actions/oci-build-smoke@b1e4a4e72a52506ba94b42a09f157d2596f5b328
+        with:
+          context: source
+          image-tag: ${{ env.TAG }}
+          hostname: gs-smoke
+
+      - name: Verify the loaded image, test pages and writable directories
+        env:
+          IMAGE_ID: ${{ steps.smoke.outputs.image-id }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/gs-results"
+          test -n "$IMAGE_ID"
+          test "$(docker image inspect --format '{{.Id}}' "$TAG")" = "$IMAGE_ID"
+          test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$IMAGE_ID")" = "linux/$ARCH"
+          printf '%s %s\n' "$ARCH" "$IMAGE_ID" | tee "$out/image.txt"
+          for uid in 1001 12345; do
+            opts=()
+            if [[ $uid != 1001 ]]; then
+              opts=(--user "$uid:$uid" --group-add lp)
+            fi
+            docker run --rm --pull=never --network none --cap-drop=ALL "${opts[@]}" \
+              --entrypoint /bin/sh "$IMAGE_ID" -ec '
+                test "$(id -u)" = "$1"
+                id >&2
+                grep -Eq "^CapEff:[[:space:]]+0+$" /proc/self/status
+                test -s /usr/share/ghostscript-printer-app/testpage.ps
+                test -r /usr/share/ghostscript-printer-app/testpage.ps
+                for dir in /var/lib/ghostscript-printer-app /var/lib/ghostscript-printer-app/ppd \
+                           /var/spool/ghostscript-printer-app /run/ghostscript-printer-app; do
+                  touch "$dir/.write-test"
+                done
+                cat /usr/share/ghostscript-printer-app/testpage.pdf
+              ' sh "$uid" > "$out/page-$uid.pdf"
+          done
+          cmp "$out/page-1001.pdf" "$out/page-12345.pdf"
+
+      # Keep the test harness outside the candidate build context.
+      - name: Check out the CM305 df loopback probe
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 37340031d5d30f7eeb02bf82d38c051dc49eeb2f
+          path: probe
+          sparse-checkout: scripts/trace-fuji.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Print a marked one-page PDF through the CM305 df queue
+        timeout-minutes: 6
+        env:
+          IMAGE_ID: ${{ steps.smoke.outputs.image-id }}
+        run: |
+          set -euo pipefail
+          echo 'e668c1729fec05e9e865548ad429582800fb20964eea2330a69ffc4fcf9b4489  probe/scripts/trace-fuji.py' | sha256sum -c -
+          out="$RUNNER_TEMP/gs-results"
+          name="gs-fuji-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$ARCH"
+          trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
+          status=0
+          docker run --name "$name" --pull=never --network none --cap-drop=ALL -i -e LC_ALL=C \
+            --entrypoint python3 "$IMAGE_ID" -u - < probe/scripts/trace-fuji.py 2>&1 \
+            | tee "$out/trace.log" || status=$?
+          docker cp "$name:/tmp/fuji-trace/." "$out/"
+          test "$status" -eq 0
+          grep -Fq 'CM305TRACE' "$out/output.txt"
+
+      - name: Verify the packaged and delivered PDFs each contain one page
+        run: |
+          set -euo pipefail
+          if ! command -v pdfinfo >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends poppler-utils
+          fi
+          cd "$RUNNER_TEMP/gs-results"
+          for pdf in page-1001.pdf output.pdf; do
+            LC_ALL=C pdfinfo "$pdf" | tee "$pdf.info"
+            grep -Eq '^Pages:[[:space:]]+1[[:space:]]*$' "$pdf.info"
+          done
+
+      - name: Retain per-architecture evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gs-73e70f8-${{ matrix.arch }}
+          path: ${{ runner.temp }}/gs-results/
+          retention-days: 7
+          if-no-files-found: warn
